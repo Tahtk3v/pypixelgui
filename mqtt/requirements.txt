@@ -1,0 +1,3 @@
+# Runtime dependencies for the optional MQTT add-on
+-r ../requirements.txt
+paho-mqtt>=2.0
