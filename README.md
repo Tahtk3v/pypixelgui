@@ -21,10 +21,18 @@ curl -fsSL https://raw.githubusercontent.com/Tahtk3v/pypixelgui/main/install.sh 
 irm https://raw.githubusercontent.com/Tahtk3v/pypixelgui/main/install.ps1 | iex
 ```
 
-Then start **PyPixel GUI** from Applications / the Start menu / your app menu.
-The installer needs Python 3.10 or newer ([python.org](https://www.python.org/downloads/))
-and puts everything in its own folder. Run the same command again to update – your
-settings are kept.
+The installer runs in the terminal and asks a few questions – whether you want MQTT
+(for Home Assistant, Node-RED or an ESP32 relay), your broker, and whether displays
+should show up in Home Assistant. Press Enter for the suggested answer. Then start it
+with:
+
+```bash
+pypixelgui
+```
+
+It needs Python 3.10 or newer ([python.org](https://www.python.org/downloads/); on
+Windows also `winget install Python.Python.3.12`) and puts everything in its own folder.
+Update with `pypixelgui-update` – your settings are kept.
 
 ## First use
 
@@ -35,7 +43,11 @@ settings are kept.
 Saved displays connect by themselves next time. Got several? Tick **Send to all
 connected displays**. More: **[docs/using-the-app.md](docs/using-the-app.md)**.
 
-## Home Assistant
+## MQTT and Home Assistant (both optional)
+
+The app works fine on its own. Add MQTT to control displays from elsewhere and to show
+values from MQTT topics (sensors, power use, anything) on them. Home Assistant is optional
+on top of that; plain MQTT works too.
 
 Pick whichever fits:
 
@@ -43,7 +55,8 @@ Pick whichever fits:
 |---|---|
 | Home Assistant OS / Supervised | Install the **add-on**: [docs/home-assistant.md](docs/home-assistant.md#the-add-on-easiest) |
 | A Raspberry Pi near the displays | Run the installer with `--bridge --auto-add` – [docs/home-assistant.md](docs/home-assistant.md#a-raspberry-pi-as-bridge) |
-| The desktop app running anyway | Install with `--with-mqtt` and use the **MQTT** tab |
+| The desktop app running anyway | Answer *yes* to MQTT in the installer; the **MQTT** tab connects |
+| No Home Assistant, just MQTT | Answer *no* to Home Assistant in the installer (or `--no-home-assistant`) |
 | Displays out of Bluetooth range | Add an **ESP32-C6 relay**: [docs/home-assistant.md](docs/home-assistant.md#displays-out-of-bluetooth-range-esp32-relay) |
 
 Displays then appear in Home Assistant by themselves: a light (presets as effects),
@@ -52,7 +65,7 @@ a message box, preset and rotation selects and a "hold connection" switch.
 ## Documentation
 
 - [Using the app](docs/using-the-app.md) – presets, text, images, live data, rotations, combining displays
-- [Home Assistant & MQTT](docs/home-assistant.md) – add-on, Raspberry Pi, ESP32 relay, topics
+- [Home Assistant & MQTT](docs/home-assistant.md) – add-on, Raspberry Pi, ESP32 relay, showing MQTT values, topics
 - [Keeping others off your display](docs/locking.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Installing by hand & development](docs/development.md)

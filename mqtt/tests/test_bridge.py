@@ -105,3 +105,27 @@ def test_rotation_over_mqtt(setup):
         time.sleep(0.02)
     assert not bridge.manager.rotation_running("AA:BB")
     assert all(r["ok"] for r in _results(mqtt))
+
+
+def test_bridge_feeds_mqtt_values():
+    from pypixelgui.live import mqtt_values
+    mqtt_values.reset()
+    settings = Settings(presets=[{"name": "Home", "steps": [["mqtt", {"values": [
+        {"topic": "zigbee2mqtt/sensor", "key": "temperature", "unit": "°C"}]}]]}])
+    manager = DeviceManager(client_factory=FakeClient)
+    mqtt = FakeMqtt()
+    subs = []
+    mqtt.subscribe = lambda topic, *a, **k: subs.append(topic)
+    bridge = MqttBridge(manager, settings, client_factory=lambda: mqtt)
+    bridge.start()
+    try:
+        mqtt.on_connect(mqtt, None, None, 0)
+        assert "zigbee2mqtt/sensor" in subs
+        mqtt.on_message(mqtt, None, SimpleNamespace(topic="zigbee2mqtt/sensor", payload=b'{"temperature": 21}'))
+        assert mqtt_values.text_of(mqtt_values.Value("zigbee2mqtt/sensor", "temperature", unit="°C")) == "21°C"
+        mqtt_values.want(["new/topic"])  # e.g. a value added in the GUI while connected
+        assert "new/topic" in subs
+    finally:
+        bridge.stop()
+        manager.shutdown()
+        mqtt_values.reset()

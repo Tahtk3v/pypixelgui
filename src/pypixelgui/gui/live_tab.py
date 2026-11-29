@@ -7,11 +7,11 @@ import threading
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget,
-    QListWidgetItem, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QListWidgetItem, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .. import presets as presets_mod
-from ..live import events, ns, schedule, transit, weather
+from ..live import events, mqtt_values, ns, schedule, transit, weather
 
 
 class _Done(QObject):
@@ -30,6 +30,8 @@ class LiveTab(QWidget):
         lay.addWidget(self._weather_box())
         lay.addWidget(self._transit_box())
         lay.addWidget(self._events_box())
+        if _mqtt_installed():
+            lay.addWidget(self._mqtt_box())
         credit = QLabel("Weather data by <a href='https://open-meteo.com/'>Open-Meteo.com</a> (CC BY 4.0) · "
                         "departures by <a href='https://ovapi.nl/'>OVapi</a> and "
                         "<a href='https://apiportal.ns.nl/'>NS</a>")
@@ -49,14 +51,19 @@ class LiveTab(QWidget):
             self._done.finished.emit(then, res)
         threading.Thread(target=run, daemon=True).start()
 
-    def _actions(self, make_entry) -> QHBoxLayout:
+    def _actions(self, make_entry, seconds: bool = False) -> QHBoxLayout:
         row = QHBoxLayout()
         show = self.window._send_row("Show now", lambda: self._show(make_entry()))
-        every = QSpinBox(minimum=1, maximum=240, value=5, suffix=" min")
-        keep = self.window._send_row("Keep updated every", lambda: self._keep(make_entry(), every.value()))
+        if seconds:
+            every = QSpinBox(minimum=2, maximum=3600, value=10, suffix=" s")
+        else:
+            every = QSpinBox(minimum=1, maximum=240, value=5, suffix=" min")
+        scale = 1 if seconds else 60
+        keep = self.window._send_row("Keep updated every",
+                                     lambda: self._keep(make_entry(), every.value() * scale))
         every.setToolTip("How often it checks for changes (also for the saved preset)")
         save = QPushButton("Save as preset…")
-        save.clicked.connect(lambda: self._save(make_entry(), every.value()))
+        save.clicked.connect(lambda: self._save(make_entry(), every.value() * scale))
         for wdg in (show, keep, every, save):
             row.addWidget(wdg)
         row.addStretch()
@@ -70,19 +77,19 @@ class LiveTab(QWidget):
             self.window._run_preset(self._preset(entry))
 
     @staticmethod
-    def _with_refresh(entry, minutes: int):
+    def _with_refresh(entry, seconds: int):
         if entry:
-            entry["steps"][0][1]["refresh"] = int(minutes) * 60
+            entry["steps"][0][1]["refresh"] = int(seconds)
         return entry
 
-    def _keep(self, entry, minutes: int) -> None:
-        entry = self._with_refresh(entry, minutes)
+    def _keep(self, entry, seconds: int) -> None:
+        entry = self._with_refresh(entry, seconds)
         if entry:
             self.window._run_preset(self._preset(entry))
             self.window.refresh_device_list()
 
-    def _save(self, entry, minutes: int) -> None:
-        entry = self._with_refresh(entry, minutes)
+    def _save(self, entry, seconds: int) -> None:
+        entry = self._with_refresh(entry, seconds)
         if not entry:
             return
         name, ok = QInputDialog.getText(self, "Save preset", "Preset name:", text=entry["name"])
@@ -380,6 +387,106 @@ class LiveTab(QWidget):
                                         "lang": self.e_lang.currentText(), "speed": self.e_speed.currentData(),
                                         "layout": self.e_layout.currentData()}]]}
 
+    # --- MQTT values -------------------------------------------------------------------
+
+    MQTT_COLUMNS = ("Topic", "JSON key", "Label", "Unit", "Decimals", "Colour", "Now")
+
+    def _mqtt_box(self) -> QGroupBox:
+        box = QGroupBox("MQTT values")
+        lay = QVBoxLayout(box)
+        hint = QLabel("Show readings from any MQTT topic – a zigbee2mqtt sensor, Home Assistant, "
+                      "a power meter. Values arrive through the connection on the <b>MQTT</b> tab "
+                      "(or the bridge on your Pi / Home Assistant). <i>JSON key</i> picks one field, "
+                      "e.g. <code>temperature</code> or <code>state.value</code>.")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.mqtt_table = QTableWidget(0, len(self.MQTT_COLUMNS))
+        self.mqtt_table.setHorizontalHeaderLabels(self.MQTT_COLUMNS)
+        from PySide6.QtWidgets import QHeaderView
+        header = self.mqtt_table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.Interactive)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)  # topics are the long part
+        for col, width in ((1, 110), (2, 80), (3, 50), (4, 70), (5, 70), (6, 90)):
+            self.mqtt_table.setColumnWidth(col, width)
+        self.mqtt_table.setMinimumHeight(130)
+        lay.addWidget(self.mqtt_table)
+        row = QHBoxLayout()
+        add = QPushButton("Add value")
+        add.clicked.connect(lambda: self._mqtt_add_row())
+        rm = QPushButton("Remove value")
+        rm.clicked.connect(lambda: self.mqtt_table.removeRow(self.mqtt_table.currentRow())
+                           if self.mqtt_table.currentRow() >= 0 else None)
+        self.mqtt_title = QLineEdit(placeholderText="Title (optional)")
+        self.m_speed = self._speed_combo()
+        self.m_layout = self._layout_combo()
+        for w in (add, rm, self.mqtt_title, self.m_speed, self.m_layout):
+            row.addWidget(w)
+        lay.addLayout(row)
+        lay.addLayout(self._actions(self._mqtt_entry, seconds=True))
+        self._mqtt_add_row({"topic": "zigbee2mqtt/Living room sensor", "key": "temperature",
+                            "label": "Temp", "unit": "°C", "decimals": 1, "color": "ffaa33"})
+        from PySide6.QtCore import QTimer
+        self._mqtt_timer = QTimer(self, interval=2000, timeout=self._mqtt_refresh_now)
+        self._mqtt_timer.start()
+        return box
+
+    def _mqtt_add_row(self, v: dict | None = None) -> None:
+        v = v or {}
+        r = self.mqtt_table.rowCount()
+        self.mqtt_table.insertRow(r)
+        vals = (v.get("topic", ""), v.get("key", ""), v.get("label", ""), v.get("unit", ""),
+                "" if v.get("decimals") is None else str(v["decimals"]), v.get("color", "ffffff"), "")
+        for c, text in enumerate(vals):
+            item = QTableWidgetItem(text)
+            if c == len(vals) - 1:
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+            self.mqtt_table.setItem(r, c, item)
+
+    def mqtt_values(self) -> list[dict]:
+        out = []
+        for r in range(self.mqtt_table.rowCount()):
+            cell = [(self.mqtt_table.item(r, c).text().strip() if self.mqtt_table.item(r, c) else "")
+                    for c in range(len(self.MQTT_COLUMNS) - 1)]
+            topic, key, label, unit, dec, colour = cell
+            if not topic:
+                continue
+            out.append({"topic": topic, "key": key, "label": label, "unit": unit,
+                        "decimals": int(dec) if dec.lstrip("-").isdigit() else None,
+                        "color": colour.lstrip("#") or "ffffff"})
+        return out
+
+    def _mqtt_refresh_now(self) -> None:
+        """Fill the "Now" column from what has arrived (and subscribe to new topics)."""
+        if not self.isVisible():
+            return
+        values = [v for v in self.mqtt_values() if mqtt_values.valid_topic(v["topic"])]
+        mqtt_values.want(v["topic"] for v in values)
+        col = len(self.MQTT_COLUMNS) - 1
+        for r in range(self.mqtt_table.rowCount()):
+            topic = self.mqtt_table.item(r, 0).text().strip() if self.mqtt_table.item(r, 0) else ""
+            v = next((x for x in values if x["topic"] == topic), None)
+            if v is None:
+                continue
+            txt = mqtt_values.text_of(mqtt_values.Value.from_dict(v))
+            item = self.mqtt_table.item(r, col)
+            if item is not None and item.text() != txt:
+                item.setText(txt)
+
+    def _mqtt_entry(self) -> dict | None:
+        values = self.mqtt_values()
+        bad = [v["topic"] for v in values if not mqtt_values.valid_topic(v["topic"])]
+        if bad:
+            self.window.log(f"Use exact topics, without + or #: {', '.join(bad)}")
+            return None
+        if not values:
+            self.window.log("Add at least one MQTT topic first.")
+            return None
+        title = self.mqtt_title.text().strip()
+        name = title or ", ".join(v["label"] or v["topic"].rsplit("/", 1)[-1] for v in values[:3])
+        return {"name": name, "description": "Values from MQTT",
+                "steps": [["mqtt", {"values": values, "label": title, "speed": self.m_speed.currentData(),
+                                    "layout": self.m_layout.currentData()}]]}
+
     @staticmethod
     def _layout_combo() -> QComboBox:
         combo = QComboBox()
@@ -440,3 +547,8 @@ class RoomDialog(QDialog):
     def selected(self) -> list[str]:
         return [self.list.item(i).data(0x0100) for i in range(self.list.count())
                 if self.list.item(i).checkState() == Qt.Checked]
+
+
+def _mqtt_installed() -> bool:
+    import importlib.util
+    return importlib.util.find_spec("pypixelgui_mqtt") is not None

@@ -100,6 +100,22 @@ mosquitto_pub -t pypixel/desk/set/preset -m CYBER
 mosquitto_pub -t pypixel/desk/set/send_text -m '{"text":"Hi","color":"ff0000","animation":"scroll_left"}'
 ```
 
+## Showing values from MQTT topics
+
+Presets of the kind `mqtt` show values from other topics (made on the GUI's Live tab →
+*MQTT values*; guide: [docs/home-assistant.md](../docs/home-assistant.md#show-values-from-mqtt-topics)).
+The bridge subscribes to every topic used by a saved preset when it connects, keeps the
+latest message per topic, and redraws only when a shown value changed. Stored in the
+settings as:
+
+```json
+{"name": "Living room", "steps": [["mqtt", {"values": [
+  {"topic": "zigbee2mqtt/Living room sensor", "key": "temperature", "label": "Temp",
+   "unit": "°C", "decimals": 1, "color": "ffaa33"},
+  {"topic": "home/power", "label": "Power", "unit": "W"}],
+  "label": "", "layout": "auto", "speed": "slow", "refresh": 10}]]}
+```
+
 ## Security
 
 - Use broker authentication and TLS, and restrict `<base>/#` with broker ACLs –

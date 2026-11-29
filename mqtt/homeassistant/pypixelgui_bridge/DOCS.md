@@ -40,7 +40,8 @@ data: {effect: "CYBER"}
 
 ## Presets, rotations and groups
 
-Make them in the desktop app (pypixelgui), then copy its settings file
+This includes presets that show values from MQTT topics (Live tab → *MQTT values*):
+the add-on subscribes to those topics on the same broker. Make them in the desktop app (pypixelgui), then copy its settings file
 `config.json` – *Help → Open settings folder* in the app; on a Mac it's
 `~/Library/Application Support/pypixelgui/`, on Windows `%APPDATA%\pypixelgui\`,
 on Linux `~/.config/pypixelgui/` – to

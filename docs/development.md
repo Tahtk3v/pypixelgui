@@ -6,14 +6,27 @@
 ./install.sh --help
 ```
 
+The installers ask their questions in the terminal; options answer them up front
+(handy for scripts), and `-y` takes the defaults for whatever is left.
+
 | Option | |
 |---|---|
-| `--with-mqtt` | also install MQTT / Home Assistant support (MQTT tab) |
+| `--with-mqtt` / `--no-mqtt` | with or without MQTT support (MQTT tab, `pypixelgui-bridge`) |
+| `--broker HOST` | MQTT broker; with `--port`, `--username`, `--password` |
+| `--no-home-assistant` | plain MQTT, no Home Assistant discovery |
 | `--bridge` | headless MQTT bridge only (Raspberry Pi etc.), runs as a service at boot |
 | `--auto-add` | with `--bridge`: add every display found automatically |
-| `--no-launcher` | don't add an app/menu entry |
+| `--launcher` / `--no-launcher` | also add an app (macOS) or menu entry (Linux; on by default there) |
+| `-y`, `--yes` | don't ask |
 
-On Windows: `$env:PYPIXELGUI_MQTT = "1"` before the install command adds MQTT support.
+Commands land in `~/.local/bin` (added to your PATH if needed): `pypixelgui`,
+`pypixelgui-update`, and with MQTT `pypixelgui-bridge`.
+
+On Windows, set environment variables before the install command instead:
+`PYPIXELGUI_MQTT` (`1`/`0`), `PYPIXELGUI_BROKER` (+ `_PORT`, `_USER`, `_PASSWORD`),
+`PYPIXELGUI_HOME_ASSISTANT=0`, `PYPIXELGUI_SHORTCUT=1` (Start menu entry), `PYPIXELGUI_YES=1`.
+Commands go to `%LOCALAPPDATA%\pypixelgui\bin`, which is added to your PATH.
+
 Run from a clone, the installers make an editable install in `.venv`.
 
 ## With pip

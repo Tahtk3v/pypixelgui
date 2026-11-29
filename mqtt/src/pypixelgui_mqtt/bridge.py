@@ -48,6 +48,7 @@ from pypixelgui import groups, presets, rotation
 from pypixelgui.commands import COMMANDS, CommandError
 from pypixelgui.config import Settings
 from pypixelgui.device_manager import DeviceManager
+from pypixelgui.live import mqtt_values
 
 from . import ha
 from .relay import RelayHub
@@ -151,6 +152,8 @@ class MqttBridge:
         self._client = client
         self.manager.add_listener(self._on_device_event)
         self.relays.start()
+        mqtt_values.want(mqtt_values.topics_in(self.settings.presets))
+        mqtt_values.set_subscriber(self._subscribe_value)
         self.on_status(f"Connecting to {self.cfg.host}:{self.cfg.port}…")
         client.connect_async(self.cfg.host, int(self.cfg.port), keepalive=60)
         client.loop_start()
@@ -161,6 +164,7 @@ class MqttBridge:
             return
         self.manager.remove_listener(self._on_device_event)
         self.relays.stop()
+        mqtt_values.clear_subscriber(self._subscribe_value)
         try:
             client.publish(self._t("bridge", "status"), "offline", qos=1, retain=True).wait_for_publish(2)
         except Exception:
@@ -208,6 +212,9 @@ class MqttBridge:
             client.subscribe(topic, qos=1)
         if self.cfg.ha_discovery:
             client.subscribe(f"{self.cfg.ha_prefix}/status", qos=1)  # HA's birth message
+        mqtt_values.want(mqtt_values.topics_in(self.settings.presets))
+        for topic in mqtt_values.wanted():  # values shown by MQTT-value presets
+            client.subscribe(topic, qos=0)
         client.publish(self._t("bridge", "status"), "online", qos=1, retain=True)
         self.publish_all()
         self.on_status(f"Connected to {self.cfg.host}:{self.cfg.port}")
@@ -221,9 +228,14 @@ class MqttBridge:
         if self._client is not None:
             self._client.publish(topic, payload, qos=1)
 
+    def _subscribe_value(self, topic: str) -> None:
+        if self._client is not None and self.connected:
+            self._client.subscribe(topic, qos=0)
+
     def _on_message(self, client, userdata, msg):
         if self.relays.handle(msg.topic, msg.payload):
             return
+        mqtt_values.update(msg.topic, msg.payload)
         if self.cfg.ha_discovery and msg.topic == f"{self.cfg.ha_prefix}/status":
             if msg.payload.decode(errors="ignore").strip().lower() == "online":
                 self.publish_all()  # HA restarted: send discovery and state again

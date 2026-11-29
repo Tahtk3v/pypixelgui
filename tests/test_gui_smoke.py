@@ -125,3 +125,37 @@ def test_settings_roundtrip_new_fields(tmp_path):
     t = Settings.load(p)
     assert (t.auto_connect, t.send_all, t.welcome_shown) == (False, True, True)
     assert Settings.load(tmp_path / "missing.json").auto_connect is True
+
+
+def test_mqtt_values_box(monkeypatch, tmp_path, qapp_env):
+    pytest.importorskip("pypixelgui_mqtt")
+    from PySide6.QtWidgets import QApplication
+    from pypixelgui.config import Settings
+    from pypixelgui.device_manager import DeviceManager
+    from pypixelgui.gui.main_window import MainWindow
+    from pypixelgui.live import mqtt_values
+    from fakes import FakeClient
+
+    monkeypatch.setattr(Settings, "save", lambda self, path=None: tmp_path / "c.json")
+    QApplication.instance() or QApplication([])
+    mqtt_values.reset()
+    win = MainWindow(DeviceManager(client_factory=FakeClient), Settings(welcome_shown=True))
+    try:
+        live = win.live_tab
+        live._mqtt_add_row({"topic": "home/power", "label": "Power", "unit": "W"})
+        entry = live._mqtt_entry()
+        assert entry["steps"][0][0] == "mqtt"
+        topics = [v["topic"] for v in entry["steps"][0][1]["values"]]
+        assert topics == ["zigbee2mqtt/Living room sensor", "home/power"]
+        win.show()
+        win.tabs.setCurrentIndex(win.tabs.indexOf(live.parentWidget().parentWidget()))
+        live._mqtt_refresh_now()
+        assert "home/power" in mqtt_values.wanted()
+        mqtt_values.update("home/power", b"230")
+        live._mqtt_refresh_now()
+        assert live.mqtt_table.item(1, 6).text() == "230W"
+        live._mqtt_add_row({"topic": "bad/#"})
+        assert live._mqtt_entry() is None
+    finally:
+        win.close()
+        mqtt_values.reset()

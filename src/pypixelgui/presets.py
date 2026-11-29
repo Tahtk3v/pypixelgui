@@ -248,10 +248,23 @@ def _schedule_thumb(w: int, h: int) -> Image.Image:
     return im
 
 
-LIVE_KINDS = {"weather": _weather_thumb, "transit": _transit_thumb, "schedule": _schedule_thumb}
+def _mqtt_thumb(w: int, h: int) -> Image.Image:
+    im = Image.new("RGB", (w, h))
+    d = ImageDraw.Draw(im)
+    bars = [0.45, 0.7, 0.35, 0.9, 0.6]
+    bw = w * 0.6 / len(bars)
+    for i, frac in enumerate(bars):
+        x = w * 0.2 + i * bw
+        d.rectangle([x + 1, h * (0.95 - 0.8 * frac), x + bw - 1, h * 0.95], fill=(0, 200, 160))
+    return im
+
+
+LIVE_KINDS = {"weather": _weather_thumb, "transit": _transit_thumb, "schedule": _schedule_thumb,
+              "mqtt": _mqtt_thumb}
 #: How often a shown live preset is re-checked by default (seconds). Departures
 #: count down per minute; schedules change per talk; weather updates slowly.
-LIVE_REFRESH = {"weather": 600, "transit": 60, "schedule": 120}
+#: MQTT values come from a local cache, so they can be re-checked often.
+LIVE_REFRESH = {"weather": 600, "transit": 60, "schedule": 120, "mqtt": 10}
 
 
 def _event_thumb(spec: str, fallback):
@@ -300,6 +313,12 @@ def live_step(kind: str, params: dict, width: int, height: int) -> Step:
                                  rooms=params.get("rooms") or None, icon=events.icon(params.get("icon", "")),
                                  label=params.get("label", ""), lang=params.get("lang", "en"),
                                  speed=_speed(params), layout=params.get("layout", "auto"))
+    elif kind == "mqtt":
+        from .live import mqtt_values
+        values = [mqtt_values.Value.from_dict(v) for v in params.get("values", [])]
+        mqtt_values.want(v.topic for v in values)
+        frames = mqtt_values.frames(values, width, height, params.get("label", ""),
+                                    speed=_speed(params), layout=params.get("layout", "auto"))
     else:
         raise ValueError(f"unknown live preset {kind!r}")
     if len(frames) == 1:

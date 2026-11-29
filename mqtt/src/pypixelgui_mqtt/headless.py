@@ -129,7 +129,8 @@ def cmd_mqtt(args, settings: Settings) -> int:
         cfg.tls = args.tls
     if args.ha_discovery is not None:
         cfg.ha_discovery = args.ha_discovery
-    cfg.enabled = True
+    if args.host is not None:
+        cfg.enabled = True  # the desktop app's MQTT tab starts with the app
     cfg.store(settings)
     settings.save(args.config)
     print(f"MQTT set to {cfg.host}:{cfg.port}{' (TLS)' if cfg.tls else ''}; discovery "

@@ -6,34 +6,110 @@
 #
 # Or from a clone of the repository:  ./install.sh [options]
 #
-# Options:
-#   --with-mqtt    also install MQTT / Home Assistant support
-#   --bridge       headless MQTT bridge only (Raspberry Pi etc.): no GUI, runs as a
-#                  service that starts at boot (uses sudo)
-#   --auto-add     with --bridge: add every display the bridge finds automatically
-#   --no-launcher  don't add an app/menu entry
-#   -h, --help     show this help
+# It asks a few questions in the terminal (MQTT? broker? Home Assistant?); the options
+# below answer them up front, and -y takes the defaults for the rest.
 #
+# Options:
+#   --with-mqtt          also install MQTT support (Home Assistant, Node-RED, ESP32 relay)
+#   --no-mqtt            desktop app only
+#   --broker HOST        MQTT broker to use (with --username/--password/--port)
+#   --no-home-assistant  plain MQTT: don't announce displays to Home Assistant
+#   --bridge             headless MQTT bridge only (Raspberry Pi etc.): no GUI, runs as a
+#                        service that starts at boot (uses sudo)
+#   --auto-add           with --bridge: add every display the bridge finds automatically
+#   --launcher           also add an app (macOS: ~/Applications) / menu entry (Linux, default)
+#   --no-launcher        terminal command only (default on macOS)
+#   -y, --yes            don't ask, use the defaults
+#   -h, --help           show this help
+#
+# Afterwards start it with:  pypixelgui
 # Run it again (or run "pypixelgui-update") to update. Settings are kept.
 set -euo pipefail
 
 REPO="https://github.com/Tahtk3v/pypixelgui"
 SOURCE="${PYPIXELGUI_SOURCE:-$REPO/archive/refs/heads/main.zip}"   # override for testing / forks
-WITH_MQTT=0 BRIDGE=0 AUTO_ADD=0 LAUNCHER=1
+# empty = not decided yet (asked, or the default)
+WITH_MQTT="" BRIDGE=0 AUTO_ADD="" LAUNCHER="" HASS="" BROKER="" BROKER_PORT="" BROKER_USER="" BROKER_PASS=""
+ASK=1
 
-for arg in "$@"; do
-    case "$arg" in
+while [ $# -gt 0 ]; do
+    case "$1" in
         --with-mqtt) WITH_MQTT=1 ;;
+        --no-mqtt) WITH_MQTT=0 ;;
         --bridge) BRIDGE=1; WITH_MQTT=1 ;;
         --auto-add) AUTO_ADD=1 ;;
+        --launcher) LAUNCHER=1 ;;
         --no-launcher) LAUNCHER=0 ;;
-        -h|--help) sed -n '2,19p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
-        *) echo "Unknown option: $arg (try --help)"; exit 1 ;;
+        --home-assistant) HASS=1 ;;
+        --no-home-assistant) HASS=0 ;;
+        --broker) BROKER="${2:?--broker needs a host}"; shift ;;
+        --port) BROKER_PORT="${2:?--port needs a number}"; shift ;;
+        --username) BROKER_USER="${2:?--username needs a value}"; shift ;;
+        --password) BROKER_PASS="${2:?--password needs a value}"; shift ;;
+        -y|--yes) ASK=0 ;;
+        -h|--help) sed -n '2,26p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "Unknown option: $1 (try --help)"; exit 1 ;;
     esac
+    shift
 done
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 die() { printf '\033[31mError: %s\033[0m\n' "$*" >&2; exit 1; }
+
+# Questions go to the terminal even when this script is piped in from curl.
+{ [ "$ASK" = 1 ] && [ -z "${CI:-}" ] && (: </dev/tty) 2>/dev/null; } || ASK=0
+ask() {  # ask "question" default(y/n) -> 0 for yes
+    local ans hint="[y/N]"; [ "$2" = y ] && hint="[Y/n]"
+    [ "$ASK" = 1 ] || { [ "$2" = y ]; return; }
+    printf '%s %s ' "$1" "$hint" >/dev/tty; read -r ans </dev/tty || ans=""
+    case "${ans:-$2}" in [Yy]*) return 0 ;; *) return 1 ;; esac
+}
+prompt() {  # prompt "question" [secret] -> REPLY
+    REPLY=""; [ "$ASK" = 1 ] || return 0
+    printf '%s ' "$1" >/dev/tty
+    if [ "${2:-}" = secret ]; then read -rs REPLY </dev/tty || true; echo >/dev/tty; else read -r REPLY </dev/tty || true; fi
+}
+
+if [ "$ASK" = 1 ]; then
+    echo "pypixelgui installer – press Enter to take the suggested answer." >/dev/tty
+fi
+if [ -z "$WITH_MQTT" ]; then
+    if ask "Also install MQTT support (Home Assistant, Node-RED, ESP32 relay)?" n; then WITH_MQTT=1; else WITH_MQTT=0; fi
+fi
+if [ "$WITH_MQTT" = 1 ]; then
+    if [ -z "$BROKER" ]; then
+        prompt "MQTT broker address (e.g. homeassistant.local; Enter to set it up later):"; BROKER="$REPLY"
+        if [ -n "$BROKER" ]; then
+            prompt "  Port [1883]:"; BROKER_PORT="${REPLY:-$BROKER_PORT}"
+            prompt "  Username (Enter for none):"; BROKER_USER="$REPLY"
+            [ -z "$BROKER_USER" ] || { prompt "  Password:" secret; BROKER_PASS="$REPLY"; }
+        fi
+    fi
+    if [ -z "$HASS" ] && [ "$ASK" = 1 ]; then  # unanswered: keep what the settings say
+        if ask "Show the displays in Home Assistant automatically (MQTT discovery)?" y; then HASS=1; else HASS=0; fi
+    fi
+fi
+if [ "$BRIDGE" = 1 ] && [ -z "$AUTO_ADD" ]; then
+    if ask "Add every display the bridge finds automatically?" y; then AUTO_ADD=1; else AUTO_ADD=0; fi
+fi
+AUTO_ADD="${AUTO_ADD:-0}"
+if [ -z "$LAUNCHER" ]; then
+    case "$(uname -s)" in Darwin) LAUNCHER=0 ;; *) LAUNCHER=1 ;; esac
+fi
+
+# Writes the broker / Home Assistant answers into the settings (run as $1... command).
+configure_mqtt() {
+    [ "$WITH_MQTT" = 1 ] || return 0
+    local args=()
+    [ -z "$BROKER" ] || args+=(--host "$BROKER")
+    [ -z "$BROKER_PORT" ] || args+=(--port "$BROKER_PORT")
+    [ -z "$BROKER_USER" ] || args+=(--username "$BROKER_USER")
+    [ -z "$BROKER_PASS" ] || args+=(--password "$BROKER_PASS")
+    [ "$HASS" = 0 ] && args+=(--no-ha-discovery)
+    [ "$HASS" = 1 ] && args+=(--ha-discovery)
+    [ ${#args[@]} -gt 0 ] || return 0
+    "$@" mqtt "${args[@]}" >/dev/null && say "MQTT settings saved${BROKER:+ (broker $BROKER)}."
+}
 
 # --- Python 3.10+ ------------------------------------------------------------------
 PYTHON=""
@@ -109,6 +185,8 @@ EOF
 exec sudo -u pypixel env XDG_CONFIG_HOME=/var/lib/pypixelgui $VENV/bin/pypixelgui-bridge "\$@"
 EOF
     $SUDO chmod +x /usr/local/bin/pypixelgui-bridge
+    configure_mqtt $SUDO env XDG_CONFIG_HOME=/var/lib/pypixelgui "$VENV/bin/pypixelgui-bridge"
+    $SUDO chown -R pypixel /var/lib/pypixelgui 2>/dev/null || true
     if [ -d /run/systemd/system ]; then
         $SUDO systemctl daemon-reload
         $SUDO systemctl enable pypixelgui-bridge >/dev/null
@@ -116,10 +194,11 @@ EOF
     else
         say "systemd isn't running here – start the bridge yourself with: pypixelgui-bridge run"
     fi
-    say "Done. Next:"
-    echo "  pypixelgui-bridge mqtt --host <your broker> --username <user> --password <pass>"
-    [ "$AUTO_ADD" = 1 ] || echo "  pypixelgui-bridge scan      then   pypixelgui-bridge add <address> --name \"Desk sign\""
-    echo "  sudo systemctl restart pypixelgui-bridge     (logs: journalctl -u pypixelgui-bridge -f)"
+    say "Done."
+    [ -n "$BROKER" ] || echo "  Set the broker:  pypixelgui-bridge mqtt --host <broker> --username <user> --password <pass>"
+    [ "$AUTO_ADD" = 1 ] || echo "  Add displays:    pypixelgui-bridge scan   then   pypixelgui-bridge add <address> --name \"Desk sign\""
+    echo "  Check:           pypixelgui-bridge list"
+    echo "  Apply changes:   sudo systemctl restart pypixelgui-bridge   (logs: journalctl -u pypixelgui-bridge -f)"
     exit 0
 fi
 
@@ -145,9 +224,9 @@ UPDATE="$VENV/bin/pypixelgui-update"
 cat > "$UPDATE" <<EOF
 #!/usr/bin/env bash
 # Updates pypixelgui with the same choices as the first install.
-FLAGS=()
-[ "$WITH_MQTT" = 1 ] && FLAGS+=(--with-mqtt)
-[ "$LAUNCHER" = 1 ] || FLAGS+=(--no-launcher)
+FLAGS=(--yes)
+[ "$WITH_MQTT" = 1 ] && FLAGS+=(--with-mqtt) || FLAGS+=(--no-mqtt)
+[ "$LAUNCHER" = 1 ] && FLAGS+=(--launcher) || FLAGS+=(--no-launcher)
 if [ -n "$EDITABLE" ] && [ -d "$SCRIPT_DIR/.git" ]; then git -C "$SCRIPT_DIR" pull --ff-only && exec "$SCRIPT_DIR/install.sh" "\${FLAGS[@]}"; fi
 curl -fsSL https://raw.githubusercontent.com/Tahtk3v/pypixelgui/main/install.sh | bash -s -- "\${FLAGS[@]}"
 EOF
@@ -208,6 +287,24 @@ EOF
     esac
 fi
 
+# --- terminal commands: pypixelgui, pypixelgui-update (and pypixelgui-bridge) ---------------
+BIN="$HOME/.local/bin"
+mkdir -p "$BIN"
+CMDS=(pypixelgui pypixelgui-update)
+[ "$WITH_MQTT" = 1 ] && CMDS+=(pypixelgui-bridge)
+for c in "${CMDS[@]}"; do ln -sf "$VENV/bin/$c" "$BIN/$c"; done
+case ":$PATH:" in
+    *":$BIN:"*) ;;
+    *)
+        case "${SHELL:-}" in */zsh) RC="$HOME/.zprofile" ;; */bash) RC="$HOME/.bashrc"; [ "$(uname -s)" = Darwin ] && RC="$HOME/.bash_profile" ;; *) RC="$HOME/.profile" ;; esac
+        if ! grep -qs 'HOME/.local/bin' "$RC"; then
+            printf '\n# added by the pypixelgui installer\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$RC"
+            say "Added ~/.local/bin to your PATH in $RC (open a new terminal window to use it)."
+        fi
+        ;;
+esac
+configure_mqtt "$VENV/bin/pypixelgui-bridge"
+
 # keep the old run script from install-linux.sh working for clones
 if [ -n "$EDITABLE" ]; then
     cat > "$SCRIPT_DIR/pypixelgui-run.sh" <<EOF
@@ -217,6 +314,10 @@ EOF
     chmod +x "$SCRIPT_DIR/pypixelgui-run.sh"
 fi
 
-say "Installed. Start it from your applications, or run: $VENV/bin/pypixelgui"
-[ "$WITH_MQTT" = 1 ] && echo "MQTT / Home Assistant support is installed: see the MQTT tab."
-echo "Update later with: $UPDATE"
+say "Installed. Start it with:  pypixelgui"
+if [ "$WITH_MQTT" = 1 ]; then
+    if [ -n "$BROKER" ]; then echo "MQTT connects to $BROKER when the app starts (see the MQTT tab)."
+    else echo "MQTT support is installed: fill in your broker on the MQTT tab."; fi
+    [ "$HASS" = 0 ] && echo "Home Assistant discovery is off – plain MQTT topics only."
+fi
+echo "Update later with:  pypixelgui-update"

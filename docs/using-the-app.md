@@ -56,6 +56,9 @@ app starts. Turn that off under *View → Connect saved displays at start*.
   box, preset/rotation selects), with zigbee2mqtt-style JSON topics for everything else.
   Runs on a Raspberry Pi near the displays without the GUI – see
   [Home Assistant & MQTT](home-assistant.md).
+- **MQTT values** – show sensor readings or any other value published on MQTT, several
+  topics at once (Live tab, needs MQTT support). See
+  [Show values from MQTT topics](home-assistant.md#show-values-from-mqtt-topics).
 - **Live presets stay current** – while a weather, departure or schedule preset is shown
   it re-checks every few minutes and updates the display only when something changed.
 
