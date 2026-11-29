@@ -3,6 +3,10 @@
 MQTT add-on for [pypixelgui](../README.md): control iPixel Color displays from
 Home Assistant, Node-RED, or anything that speaks MQTT.
 
+**Just want it in Home Assistant?** Start with the plain-language guide:
+[docs/home-assistant.md](../docs/home-assistant.md) (add-on, Raspberry Pi, ESP32 relay).
+This page is the reference for topics and payloads.
+
 This folder is a self-contained package (it only depends on `pypixelgui` and
 `paho-mqtt`), so it can be moved to its own repository as-is.
 
