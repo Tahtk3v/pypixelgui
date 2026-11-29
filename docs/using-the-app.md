@@ -50,7 +50,7 @@ app starts. Turn that off under *View → Connect saved displays at start*.
   rotations and MQTT all work on the group; brightness and power go to every panel.
   Animations are restarted on all panels together after uploading (automatic on
   iLEDColor; on iPixel tick *start animations together* and pick a free slot).
-- **Locking displays** – see below.
+- **Locking displays** – see [Keeping others off your display](locking.md).
 - **MQTT / Home Assistant** – optional, see [Home Assistant & MQTT](home-assistant.md): displays and
   groups appear in Home Assistant automatically (light with presets as effects, message
   box, preset/rotation selects), with zigbee2mqtt-style JSON topics for everything else.
