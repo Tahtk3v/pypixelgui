@@ -22,6 +22,9 @@ def main(argv: list[str] | None = None) -> int:
     logging.getLogger(__name__).info("HTTPS certificates: %s", ensure_ca_certificates())
     app = QApplication(sys.argv if argv is None else argv)
     app.setApplicationName("PyPixel GUI")
+    from pathlib import Path
+    from PySide6.QtGui import QIcon
+    app.setWindowIcon(QIcon(str(Path(__file__).with_name("icon.png"))))
     from .theme import apply as apply_theme
     settings = Settings.load()
     apply_theme(app, settings.theme)
