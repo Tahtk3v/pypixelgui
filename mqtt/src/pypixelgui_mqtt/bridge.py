@@ -50,6 +50,7 @@ from pypixelgui.config import Settings
 from pypixelgui.device_manager import DeviceManager
 
 from . import ha
+from .relay import RelayHub
 
 log = logging.getLogger(__name__)
 
@@ -119,6 +120,8 @@ class MqttBridge:
         self.connected = False
         self._state: dict[str, dict[str, Any]] = {}
         self._discovery_topics: set[str] = set()
+        #: ESP32 Bluetooth relays reachable through this MQTT connection.
+        self.relays = RelayHub(self._publish_raw, self.cfg.base_topic)
 
     def _t(self, *parts: str) -> str:
         return "/".join([self.cfg.base_topic.strip("/"), *parts])
@@ -147,6 +150,7 @@ class MqttBridge:
         client.reconnect_delay_set(1, 60)
         self._client = client
         self.manager.add_listener(self._on_device_event)
+        self.relays.start()
         self.on_status(f"Connecting to {self.cfg.host}:{self.cfg.port}…")
         client.connect_async(self.cfg.host, int(self.cfg.port), keepalive=60)
         client.loop_start()
@@ -156,6 +160,7 @@ class MqttBridge:
         if client is None:
             return
         self.manager.remove_listener(self._on_device_event)
+        self.relays.stop()
         try:
             client.publish(self._t("bridge", "status"), "offline", qos=1, retain=True).wait_for_publish(2)
         except Exception:
@@ -199,6 +204,8 @@ class MqttBridge:
         self.connected = True
         client.subscribe(self._t("+", "set", "+"), qos=1)
         client.subscribe(self._t("+", "set"), qos=1)
+        for topic in self.relays.topics():
+            client.subscribe(topic, qos=1)
         if self.cfg.ha_discovery:
             client.subscribe(f"{self.cfg.ha_prefix}/status", qos=1)  # HA's birth message
         client.publish(self._t("bridge", "status"), "online", qos=1, retain=True)
@@ -210,7 +217,13 @@ class MqttBridge:
         if self._client is not None:
             self.on_status(f"Disconnected from broker ({reason_code}); retrying…")
 
+    def _publish_raw(self, topic: str, payload: str) -> None:
+        if self._client is not None:
+            self._client.publish(topic, payload, qos=1)
+
     def _on_message(self, client, userdata, msg):
+        if self.relays.handle(msg.topic, msg.payload):
+            return
         if self.cfg.ha_discovery and msg.topic == f"{self.cfg.ha_prefix}/status":
             if msg.payload.decode(errors="ignore").strip().lower() == "online":
                 self.publish_all()  # HA restarted: send discovery and state again
