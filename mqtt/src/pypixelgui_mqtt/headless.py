@@ -137,15 +137,41 @@ def cmd_mqtt(args, settings: Settings) -> int:
     return 0
 
 
+def cmd_apply_options(args, settings: Settings) -> int:
+    """Merge Home Assistant add-on options (``/data/options.json``) into the settings.
+    Displays listed there are added, never removed."""
+    import json
+    options = json.loads(Path(args.file).read_text(encoding="utf-8"))
+    for d in options.get("displays", []) or []:
+        if not d.get("address"):
+            continue
+        entry = settings.upsert(DeviceEntry(address=d["address"], name=d.get("name", ""),
+                                            kind=d.get("type") or "ipixel", hold=True))
+        entry.name = d.get("name") or entry.name
+        entry.kind = d.get("type") or entry.kind
+    cfg = MqttSettings.from_settings(settings)
+    cfg.allow_destructive = bool(options.get("allow_clear", cfg.allow_destructive))
+    if options.get("base_topic"):
+        cfg.base_topic = options["base_topic"]
+    cfg.enabled = True
+    cfg.store(settings)
+    if options.get("ns_api_key"):
+        settings.api_keys["ns"] = options["ns_api_key"]
+    settings.save(args.config)
+    print(f"{len(settings.devices)} display(s) configured")
+    return 0
+
+
 def cmd_run(args, settings: Settings) -> int:
     from pypixelgui.device_manager import DeviceManager
     from pypixelgui.groups import GroupSpec
     from pypixelgui.live import ns
     ns.set_api_key(settings.api_keys.get("ns", ""))
     _env_overrides(MqttSettings.from_settings(settings)).store(settings)  # env wins, not saved
-    if not settings.devices:
-        print(f"No displays in {args.config}. Run “pypixelgui-bridge scan” and “pypixelgui-bridge add …” first.",
-              file=sys.stderr)
+    auto_add = getattr(args, "auto_add", False) or os.environ.get("PYPIXELGUI_AUTO_ADD", "") in ("1", "true")
+    if not settings.devices and not auto_add:
+        print(f"No displays in {args.config}. Run “pypixelgui-bridge scan” and “pypixelgui-bridge add …” first, "
+              "or start with --auto-add.", file=sys.stderr)
         return 2
 
     manager = DeviceManager()
@@ -163,12 +189,46 @@ def cmd_run(args, settings: Settings) -> int:
     bridge = MqttBridge(manager, settings, on_status=lambda s: logging.info("MQTT: %s", s))
     bridge.start()
     stop = threading.Event()
+    needs_scan = auto_add or any(d.kind == "iledcolor" and not d.panel for d in settings.devices)
+    if needs_scan:
+        threading.Thread(target=_discover, args=(manager, settings, bridge, args.config, auto_add, stop),
+                         daemon=True).start()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     stop.wait()
     bridge.stop()
     manager.shutdown()
     return 0
+
+
+def _discover(manager, settings: Settings, bridge, path, auto_add: bool, stop: threading.Event) -> None:
+    """Scan once at start-up (after ESP32 relays have had time to announce themselves):
+    fill in iLEDColor panel sizes, and with auto-add save every display found."""
+    if stop.wait(6):
+        return
+    try:
+        found = manager.scan(8).result(40)
+    except Exception as e:
+        logging.warning("start-up scan failed: %s", e)
+        return
+    changed = False
+    for d in found:
+        entry = settings.find(d.address)
+        if entry is None and auto_add:
+            entry = settings.upsert(DeviceEntry(address=d.address, name=d.name, kind=d.kind, panel=d.panel, hold=True))
+            logging.info("added %s (%s) as “%s”", d.name, d.address, entry.alias)
+            changed = True
+        elif entry is not None and d.panel and not entry.panel:
+            entry.kind, entry.panel = d.kind, d.panel
+            changed = True
+        else:
+            continue
+        manager.remember(entry.address, entry.kind, entry.panel, entry.password)
+        if entry.hold:
+            manager.set_hold(entry.address, True)
+    if changed:
+        settings.save(path)
+        bridge.publish_all()  # new displays appear in Home Assistant right away
 
 
 def _bool_flag(p, name: str, help_: str) -> None:
@@ -183,7 +243,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--config", type=Path, default=default_path(), help="settings file (default: %(default)s)")
     ap.add_argument("-v", "--verbose", action="store_true")
     sub = ap.add_subparsers(dest="command")
-    sub.add_parser("run", help="run the bridge (default)")
+    run = sub.add_parser("run", help="run the bridge (default)")
+    run.add_argument("--auto-add", action="store_true",
+                     help="scan at start and add every display found (also PYPIXELGUI_AUTO_ADD=1)")
     p = sub.add_parser("scan", help="list displays in Bluetooth range")
     p.add_argument("--seconds", type=float, default=8)
     p = sub.add_parser("add", help="save a display so the bridge controls it")
@@ -198,6 +260,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("remove", help="forget a saved display")
     p.add_argument("display", help="alias or address")
     sub.add_parser("list", help="show saved displays and MQTT settings")
+    p = sub.add_parser("apply-options", help=argparse.SUPPRESS)  # used by the Home Assistant add-on
+    p.add_argument("file")
     p = sub.add_parser("mqtt", help="set the MQTT broker")
     p.add_argument("--host")
     p.add_argument("--port", type=int)
@@ -211,7 +275,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 COMMANDS = {"run": cmd_run, "scan": cmd_scan, "add": cmd_add, "remove": cmd_remove, "list": cmd_list,
-            "mqtt": cmd_mqtt, None: cmd_run}
+            "mqtt": cmd_mqtt, "apply-options": cmd_apply_options, None: cmd_run}
 
 
 def main(argv: list[str] | None = None) -> int:

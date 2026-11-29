@@ -38,3 +38,22 @@ jobs:
       - run: python -c "import importlib.util, sys; sys.exit(importlib.util.find_spec('PySide6') is not None)"
       - run: pypixelgui-bridge --help
       - run: pytest -v mqtt/tests
+
+  relay-firmware:
+    # The ESP32 Bluetooth relay must compile for every supported board.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [esp32-c6, esp32-s3, esp32-c3, esp32]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ matrix.board }}-${{ hashFiles('mqtt/esp32-relay/platformio.ini') }}
+      - run: pip install platformio
+      - run: pio run -d mqtt/esp32-relay -e ${{ matrix.board }}
