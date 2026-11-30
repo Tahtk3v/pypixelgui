@@ -30,6 +30,9 @@ class Target:
     name: str
     model: str  # "iPixel Color", "iLEDColor 64×16", "Group of 2 displays", …
     manufacturer: str = "pypixelgui"
+    #: ESP32 boards these displays are reached through. A board runs them by itself
+    #: while the bridge is away, so they stay available while either is online.
+    boards: tuple[str, ...] = ()
 
 
 def configs(target: Target, base: str, prefix: str, presets: list[str], rotations: list[str]) -> dict[str, dict]:
@@ -41,6 +44,9 @@ def configs(target: Target, base: str, prefix: str, presets: list[str], rotation
     origin = {"name": "pypixelgui-mqtt", "sw_version": __version__,
               "support_url": "https://github.com/Tahtk3v/pypixelgui"}
     avail = {"availability": [{"topic": f"{base}/bridge/status"}], "device": device, "origin": origin}
+    if target.boards:
+        avail["availability"] += [{"topic": f"{base}/relay/{b}/status"} for b in target.boards]
+        avail["availability_mode"] = "any"
     node = f"pypixelgui_{a}"
 
     def uid(obj: str) -> str:

@@ -57,7 +57,7 @@ Pick whichever fits:
 | A Raspberry Pi near the displays | Run the installer with `--bridge --auto-add` – [docs/home-assistant.md](docs/home-assistant.md#a-raspberry-pi-as-bridge) |
 | The desktop app running anyway | Answer *yes* to MQTT in the installer; the **MQTT** tab connects |
 | No Home Assistant, just MQTT | Answer *no* to Home Assistant in the installer (or `--no-home-assistant`) |
-| Displays out of Bluetooth range | Add an **ESP32-C6 relay**: [docs/home-assistant.md](docs/home-assistant.md#displays-out-of-bluetooth-range-esp32-relay) |
+| Displays out of range, or running without a computer | An **ESP32 board**, set up from the app: [docs/esp32-board.md](docs/esp32-board.md) |
 
 Displays then appear in Home Assistant by themselves: a light (presets as effects),
 a message box, preset and rotation selects and a "hold connection" switch.
@@ -65,7 +65,8 @@ a message box, preset and rotation selects and a "hold connection" switch.
 ## Documentation
 
 - [Using the app](docs/using-the-app.md) – presets, text, images, live data, rotations, combining displays
-- [Home Assistant & MQTT](docs/home-assistant.md) – add-on, Raspberry Pi, ESP32 relay, showing MQTT values, topics
+- [Home Assistant & MQTT](docs/home-assistant.md) – add-on, Raspberry Pi, showing MQTT values, topics
+- [ESP32 board](docs/esp32-board.md) – keep displays running without a computer (clock, values, weather, departures)
 - [Keeping others off your display](docs/locking.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Installing by hand & development](docs/development.md)

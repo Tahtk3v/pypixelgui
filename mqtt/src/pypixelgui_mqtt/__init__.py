@@ -5,7 +5,7 @@ an MQTT tab; ``pypixelgui-bridge`` runs it headless. Displays appear in Home
 Assistant automatically through MQTT discovery.
 """
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 from .bridge import MqttBridge, MqttSettings, parse_payload  # noqa: E402
 

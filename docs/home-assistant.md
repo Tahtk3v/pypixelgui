@@ -67,10 +67,12 @@ finds. That's it – it starts at boot, adds displays it finds and holds them. W
 Answer *yes* to MQTT when the installer asks (and give it your broker), or install with
 `--with-mqtt`. The **MQTT** tab then connects when the app starts. Works while the app is open.
 
-## Displays out of Bluetooth range: ESP32 relay
+## Displays out of Bluetooth range: ESP32 board
 
 Put an ESP32-C6 (≈ €5) next to the displays; the bridge reaches them through it over
-Wi-Fi. Flashing and setup: [mqtt/esp32-relay/README.md](../mqtt/esp32-relay/README.md).
+Wi-Fi, and the board keeps them running by itself (clock, MQTT values, weather,
+departures, rotations) when no computer is on. Set it up from the app over USB:
+[docs/esp32-board.md](esp32-board.md).
 
 ## Show values from MQTT topics
 
@@ -85,6 +87,11 @@ on a display. On the **Live** tab, under **MQTT values**, add one row per value:
 | Unit | `°C` | shown after it |
 | Decimals | `1` | rounds numbers; empty keeps them as they are |
 | Colour | `ffaa33` | colour of the value |
+
+Easiest: **Browse broker…** shows everything on your broker as a tree – including the
+fields inside JSON messages – with the latest values coming in live. Tick what you want and
+click *Add ticked values*; labels and units are filled in for common sensors (temperature,
+humidity, power, energy, battery…).
 
 The *Now* column shows the latest value as it arrives, so you can check you've got the
 right topic. Add as many values as you like – several from the same topic is fine. Then

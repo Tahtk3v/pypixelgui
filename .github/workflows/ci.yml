@@ -57,3 +57,30 @@ jobs:
           key: pio-${{ matrix.board }}-${{ hashFiles('mqtt/esp32-relay/platformio.ini') }}
       - run: pip install platformio
       - run: pio run -d mqtt/esp32-relay -e ${{ matrix.board }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.board }}
+          path: mqtt/esp32-relay/.pio/build/${{ matrix.board }}/pypixel-board-${{ matrix.board }}.bin
+
+  publish-firmware:
+    # The app's "Set up an ESP32" downloads the firmware from this release.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [relay-firmware, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: firmware-*
+          merge-multiple: true
+      - name: Update the esp32-firmware release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -la *.bin
+          gh release view esp32-firmware >/dev/null 2>&1 || \
+            gh release create esp32-firmware --prerelease --title "ESP32 board firmware" \
+              --notes "Built automatically from main. Flash it from the app: MQTT tab → Set up an ESP32."
+          gh release upload esp32-firmware *.bin --clobber

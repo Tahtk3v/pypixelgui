@@ -109,6 +109,12 @@ def parse_payload(command: str, payload: bytes) -> dict[str, Any]:
     return {spec.primary: value}
 
 
+def _boards(addresses) -> tuple[str, ...]:
+    """ESP32 boards (relay ids) behind these display addresses."""
+    from .relay import PREFIX, split_address
+    return tuple(sorted({split_address(a)[0] for a in addresses if str(a).startswith(PREFIX)}))
+
+
 class MqttBridge:
     def __init__(self, manager: DeviceManager, settings: Settings,
                  on_status: Callable[[str], None] | None = None, client_factory=None):
@@ -186,12 +192,28 @@ class MqttBridge:
                 maker = "iLEDColor"
             else:
                 model, maker = "iPixel Color", "iPixel"
-            out.append((d.alias, d.address, ha.Target(d.alias, d.name or d.alias, model, maker)))
+            out.append((d.alias, d.address, ha.Target(d.alias, d.name or d.alias, model, maker,
+                                                      _boards([d.address]))))
         for g in self.settings.groups:
             out.append((g["alias"], groups.address_of(g["alias"]),
                         ha.Target(g["alias"], g.get("name", g["alias"]),
-                                  f"Group of {len(g.get('members', []))} displays ({g['cols']}×{g['rows']})")))
+                                  f"Group of {len(g.get('members', []))} displays ({g['cols']}×{g['rows']})",
+                                  boards=_boards(g.get("members", [])))))
         return out
+
+    # --- ESP32 boards --------------------------------------------------------------
+
+    def boards(self) -> dict[str, dict]:
+        """Boards online now: id → their hello info (firmware version, MAC, …)."""
+        return dict(self.relays.online)
+
+    def publish_board_config(self, board_id: str, config: dict) -> None:
+        """Tell a board which displays to run by itself and what to show (retained)."""
+        if self._client is None or not self.connected:
+            raise RuntimeError("MQTT isn't connected")
+        from . import boards as boards_mod
+        self._client.publish(boards_mod.config_topic(self.cfg.base_topic, board_id),
+                             boards_mod.dumps(config), qos=1, retain=True)
 
     def _resolve(self, alias: str) -> str | None:
         return next((addr for a, addr, _ in self.targets() if a == alias), None)

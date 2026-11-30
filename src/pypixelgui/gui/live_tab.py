@@ -413,13 +413,16 @@ class LiveTab(QWidget):
         row = QHBoxLayout()
         add = QPushButton("Add value")
         add.clicked.connect(lambda: self._mqtt_add_row())
+        browse = QPushButton("Browse broker…")
+        browse.setToolTip("See what's on your MQTT broker and tick the values to show")
+        browse.clicked.connect(self._browse_broker)
         rm = QPushButton("Remove value")
         rm.clicked.connect(lambda: self.mqtt_table.removeRow(self.mqtt_table.currentRow())
                            if self.mqtt_table.currentRow() >= 0 else None)
         self.mqtt_title = QLineEdit(placeholderText="Title (optional)")
         self.m_speed = self._speed_combo()
         self.m_layout = self._layout_combo()
-        for w in (add, rm, self.mqtt_title, self.m_speed, self.m_layout):
+        for w in (browse, add, rm, self.mqtt_title, self.m_speed, self.m_layout):
             row.addWidget(w)
         lay.addLayout(row)
         lay.addLayout(self._actions(self._mqtt_entry, seconds=True))
@@ -429,6 +432,22 @@ class LiveTab(QWidget):
         self._mqtt_timer = QTimer(self, interval=2000, timeout=self._mqtt_refresh_now)
         self._mqtt_timer.start()
         return box
+
+    def _browse_broker(self) -> None:
+        from pypixelgui_mqtt.topic_browser import TopicBrowserDialog
+        dlg = TopicBrowserDialog(self, self.window.settings)
+        if not dlg.exec():
+            return
+        picked = dlg.selected()
+        # the example row goes once real values are picked
+        if picked and self.mqtt_table.rowCount() == 1 and self.mqtt_values() and \
+                self.mqtt_values()[0]["topic"] == "zigbee2mqtt/Living room sensor":
+            self.mqtt_table.removeRow(0)
+        have = {(v["topic"], v["key"]) for v in self.mqtt_values()}
+        for v in picked:
+            if (v["topic"], v["key"]) not in have:
+                self._mqtt_add_row(v)
+        self._mqtt_refresh_now()
 
     def _mqtt_add_row(self, v: dict | None = None) -> None:
         v = v or {}
