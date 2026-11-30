@@ -258,7 +258,12 @@ class ClientCallbacks : public NimBLEClientCallbacks {
 
 NimBLERemoteCharacteristic *findChar(NimBLEClient *client, const char *uuid) {
   NimBLEUUID wanted(uuid);
-  for (auto *svc : client->getServices(true)) {
+  // Discover the services once per connection. Asking again (getServices(true))
+  // deletes NimBLE's characteristic objects – and with them the notification
+  // subscriptions, so the display's answers would no longer be passed on.
+  auto &services = client->getServices(false);
+  if (services.empty()) client->getServices(true);
+  for (auto *svc : client->getServices(false)) {
     auto *ch = svc->getCharacteristic(wanted);
     if (ch) return ch;
   }
