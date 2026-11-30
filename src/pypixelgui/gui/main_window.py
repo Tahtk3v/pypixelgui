@@ -140,7 +140,7 @@ class MainWindow(QMainWindow):
                     manager.connect(dev.address)
         if not settings.devices and not settings.welcome_shown:
             from PySide6.QtCore import QTimer
-            QTimer.singleShot(300, self.show_welcome)
+            QTimer.singleShot(300, self._first_run_welcome)
 
     def _build_menu(self) -> None:
         from PySide6.QtGui import QAction, QActionGroup
@@ -193,6 +193,12 @@ class MainWindow(QMainWindow):
         QMessageBox.about(self, "About PyPixel GUI",
                           f"<b>PyPixel GUI</b> {__version__}<br>Control iPixel Color and iLEDColor LED displays."
                           "<br><br><a href='https://github.com/Tahtk3v/pypixelgui'>github.com/Tahtk3v/pypixelgui</a>")
+
+    def _first_run_welcome(self) -> None:
+        # Only for a window that's on screen: a closed (or never shown) window must not
+        # pop up a dialog that waits for someone to click it.
+        if self.isVisible() and not self.settings.welcome_shown:
+            self.show_welcome()
 
     def show_welcome(self) -> None:
         """First-run guide: the three steps to a working display."""

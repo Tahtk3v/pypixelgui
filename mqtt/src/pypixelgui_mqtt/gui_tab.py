@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+    QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
 from .bridge import MqttBridge, MqttSettings
@@ -25,7 +26,13 @@ class MqttTab(QWidget):
         self._status.changed.connect(self._show_status)
 
         m = MqttSettings.from_settings(window.settings)
-        lay = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea(widgetResizable=True)
+        inner = QWidget()
+        scroll.setWidget(inner)
+        outer.addWidget(scroll)
+        lay = QVBoxLayout(inner)
         intro = QLabel(
             "Control saved displays and groups from Home Assistant (they appear automatically with "
             "discovery on), zigbee2mqtt-style JSON on <code>&lt;base&gt;/&lt;alias&gt;/set</code>, or "
@@ -67,9 +74,76 @@ class MqttTab(QWidget):
         self.status = QLabel("Stopped")
         form.addRow("Status", self.status)
         lay.addLayout(form)
+        lay.addWidget(self._boards_box())
         lay.addStretch()
+        self._boards_timer = QTimer(self, interval=3000, timeout=self._refresh_boards)
+        self._boards_timer.start()
         if m.enabled:
             self.start()
+
+    # --- ESP32 boards ------------------------------------------------------------------
+
+    def _boards_box(self) -> QGroupBox:
+        box = QGroupBox("ESP32 boards")
+        v = QVBoxLayout(box)
+        hint = QLabel(
+            "An ESP32 near your displays keeps them running by itself – clock, MQTT values, weather, "
+            "departures, text, rotations, also for combined displays – while this computer is off. "
+            "While the app runs, the board's displays work like any other display here.")
+        hint.setWordWrap(True)
+        v.addWidget(hint)
+        self.board_list = QListWidget()
+        self.board_list.setMaximumHeight(110)
+        v.addWidget(self.board_list)
+        row = QHBoxLayout()
+        setup = QPushButton("Set up an ESP32 (USB)…")
+        setup.clicked.connect(self._setup_board)
+        self.content_btn = QPushButton("What it shows…")
+        self.content_btn.clicked.connect(self._board_content)
+        scan = QPushButton("Find its displays (Scan)")
+        scan.clicked.connect(lambda: self.window._scan())
+        for b in (setup, self.content_btn, scan):
+            row.addWidget(b)
+        row.addStretch()
+        v.addLayout(row)
+        self._refresh_boards()
+        return box
+
+    def _refresh_boards(self) -> None:
+        if not self.isVisible() and self.board_list.count():
+            return
+        from .board_dialogs import plans
+        online = self.bridge.boards() if self.bridge else {}
+        known = set(online) | set(plans(self.window.settings))
+        current = self.board_list.currentItem().data(0x0100) if self.board_list.currentItem() else None
+        self.board_list.clear()
+        for board_id in sorted(known):
+            info = online.get(board_id)
+            n = len((plans(self.window.settings).get(board_id) or {}).get("targets") or {})
+            state = (f"online · firmware {info.get('fw', '?')}" if info is not None else "offline")
+            runs = f" · runs {n} display{'s' if n != 1 else ''} by itself" if n else ""
+            item = QListWidgetItem(f"{board_id} – {state}{runs}")
+            item.setData(0x0100, board_id)
+            self.board_list.addItem(item)
+            if board_id == current:
+                self.board_list.setCurrentItem(item)
+        if not known:
+            self.board_list.addItem("No boards yet" + ("" if self.bridge else " – start MQTT above first"))
+        self.content_btn.setEnabled(self.bridge is not None and bool(known))
+
+    def _setup_board(self) -> None:
+        from .board_dialogs import SetupBoardDialog
+        SetupBoardDialog(self.window).exec()
+        self._refresh_boards()
+
+    def _board_content(self) -> None:
+        from .board_dialogs import BoardContentDialog
+        item = self.board_list.currentItem() or self.board_list.item(0)
+        board_id = item.data(0x0100) if item else None
+        if not board_id or self.bridge is None:
+            return
+        BoardContentDialog(self.window, self.bridge, board_id).exec()
+        self._refresh_boards()
 
     def _collect(self) -> MqttSettings:
         return MqttSettings(
@@ -103,6 +177,8 @@ class MqttTab(QWidget):
         """Presets, rotations, displays or groups changed: refresh HA entities and state."""
         if self.bridge is not None:
             self.bridge.publish_all()
+            from .board_dialogs import publish_plans
+            publish_plans(self.bridge, self.window.settings, self.window.log)
 
     def _show_status(self, text: str) -> None:
         self.status.setText(text)

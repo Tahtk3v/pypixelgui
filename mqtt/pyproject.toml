@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pypixelgui-mqtt"
-version = "0.2.0"
+version = "0.3.0"
 description = "MQTT bridge for pypixelgui: drive iPixel Color LED displays from Home Assistant, Node-RED, etc."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,6 +12,7 @@ license = "MIT"
 dependencies = [
   "pypixelgui>=0.1.0",
   "paho-mqtt>=2.0",
+  "esptool>=4.7",  # setting up ESP32 boards over USB (includes pyserial)
 ]
 
 [project.optional-dependencies]

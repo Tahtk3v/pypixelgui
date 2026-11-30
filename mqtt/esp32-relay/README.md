@@ -1,4 +1,12 @@
-# ESP32 Bluetooth relay
+# ESP32 board firmware
+
+**Easiest: set it up from the app** – MQTT tab → *Set up an ESP32 (USB)…*; see
+[docs/esp32-board.md](../../docs/esp32-board.md). This page is for building and flashing it
+yourself.
+
+The firmware is a Bluetooth **relay** for the bridge, and runs displays **by itself**
+(clock, MQTT values, weather, departures, text, rotations, combined displays) when no
+computer is on – see PROTOCOL.md for the config message.
 
 Put a cheap ESP32 near your displays and the pypixelgui bridge (or the Home
 Assistant add-on) can reach them over Wi-Fi – no Bluetooth needed on the

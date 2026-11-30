@@ -41,4 +41,57 @@ it fails (`id` is 0 then). Commands for one display are handled in order.
 | `disconnected` | `addr`, `reason` | the Bluetooth link to a display dropped |
 
 Manufacturer data in scan results is keyed by the 16-bit company id (decimal
-string) with the bytes after it, the way bleak reports it.
+string) with the bytes after it, the way bleak reports it. Displays the board holds
+itself don't advertise; scan results list them too, with `"held": true`.
+
+# Standalone mode (v2)
+
+The board can run displays by itself. What it runs is one **retained** message the app
+publishes on `<base>/relay/<id>/config`:
+
+```json
+{"version": 1, "lang": "nl", "tz": "CET-1CEST,M3.5.0,M10.5.0/3",
+ "ha_discovery": true, "ha_prefix": "homeassistant",
+ "targets": [{
+   "alias": "wide", "name": "Wide", "width": 128, "height": 16,
+   "members": [{"addr": "AA:..:01", "name": "LED_BLE_1", "x": 0, "y": 0, "width": 64, "height": 16},
+               {"addr": "AA:..:02", "name": "LED_BLE_2", "x": 64, "y": 0, "width": 64, "height": 16}],
+   "presets": [{"name": "Clock", "kind": "clock", "style": 1, "show_date": true, "format_24": true},
+               {"name": "Home", "kind": "values", "page_seconds": 4,
+                "values": [{"topic": "zigbee2mqtt/kitchen", "key": "temperature", "label": "Temp",
+                            "unit": "°C", "decimals": 1, "color": "ffaa33"}]},
+               {"name": "Weer", "kind": "weather", "latitude": 52.09, "longitude": 5.12,
+                "label": "Utrecht", "forecast_days": 2, "refresh": 600},
+               {"name": "Bus", "kind": "transit", "stop": "<OVapi stop area code>", "lines": [],
+                "count": 3, "label": "", "refresh": 60},
+               {"name": "Hi", "kind": "text", "text": "Hallo", "color": "ff00ff"}],
+   "show": "Clock",
+   "rotation": [{"preset": "Home", "seconds": 20}, {"preset": "Clock", "seconds": 10}]}]}
+```
+
+A target is one display or a group drawn as one picture and cut into one part per
+display (`members` with their position). At most 3 displays per board.
+
+- **Who's in charge**: the board, except for targets with a display the bridge has
+  connected through `connect` (until `disconnect`, the link drops, or
+  `<base>/bridge/status` goes `offline`). Then the board shows `show`/`rotation` again.
+- **Commands** (while the board is in charge), like the bridge: `<base>/<alias>/set` with
+  JSON `state`, `brightness` (0–255), `text`, `color`, `effect`/`preset`, `rotation`; and
+  `<base>/<alias>/set/<command>` for `send_text`, `set_brightness`, `set_power`,
+  `show_slot`, `preset`, `rotation` (`start`/`stop`).
+- **State**: `<base>/<alias>` (JSON, retained, with `"controller": "<id>"`) and
+  `<base>/<alias>/status`.
+- **Home Assistant**: with `ha_discovery`, the board publishes a light and a message text
+  entity per target while the bridge is offline; availability is the board's or the
+  bridge's status (`availability_mode: any`).
+- Pictures are drawn on the board (Unifont 8×16) and uploaded as GIFs; a display only gets a
+  new upload when its part of the picture changed.
+
+## USB setup
+
+At 115200 baud, one line per command; replies start with `PYPIXEL `:
+
+| Send | Reply |
+|---|---|
+| `INFO` | `{"fw", "id", "mac", "chip", "wifi", "ssid", "mqtt", "host"}` |
+| `CONFIG {"wifi_ssid", "wifi_pass", "host", "port", "user", "pass", "base", "id"}` | `{"ok": true, "id"}`, then the board restarts |
