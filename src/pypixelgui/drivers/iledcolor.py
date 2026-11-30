@@ -65,8 +65,8 @@ class ILedColorClient:
 
     async def connect(self) -> None:
         if self._client_factory is None:
-            from bleak import BleakClient
-            self._client = BleakClient(self.address, disconnected_callback=self._on_disconnect)
+            from ..transports import ble_client
+            self._client = ble_client(self.address, disconnected_callback=self._on_disconnect)
         else:
             self._client = self._client_factory(self.address, self._on_disconnect)
         await self._client.connect()

@@ -1,0 +1,38 @@
+name: pypixelgui bridge
+version: "0.3.0"
+slug: pypixelgui_bridge
+description: Control iPixel Color and iLEDColor LED displays from Home Assistant – over Bluetooth or ESP32 relays
+url: https://github.com/Tahtk3v/pypixelgui
+arch:
+  - aarch64
+  - amd64
+  - armv7
+init: false
+startup: application
+boot: auto
+# Bluetooth through the host's BlueZ (the HA machine's own Bluetooth)
+host_dbus: true
+# MQTT credentials come from Home Assistant's MQTT service (e.g. the Mosquitto add-on)
+services:
+  - mqtt:need
+# /config holds the settings – drop the desktop app's config.json in
+# /addon_configs/<id>_pypixelgui_bridge/pypixelgui/ to bring presets, rotations and groups along
+map:
+  - addon_config:rw
+options:
+  auto_add_displays: true
+  displays: []
+  base_topic: pypixel
+  allow_clear: false
+  ns_api_key: ""
+  log_level: info
+schema:
+  auto_add_displays: bool
+  displays:
+    - address: str
+      name: str?
+      type: list(ipixel|iledcolor)?
+  base_topic: str
+  allow_clear: bool
+  ns_api_key: password?
+  log_level: list(debug|info|warning)

@@ -73,6 +73,12 @@ class Settings:
     theme: str = "system"
     #: Keys for optional services, e.g. {"ns": "..."} (stored in plain text).
     api_keys: dict = field(default_factory=dict)
+    #: Connect to saved displays when the app starts.
+    auto_connect: bool = True
+    #: Send presets/text/images to every connected display instead of the selected one.
+    send_all: bool = False
+    #: The first-run guide has been shown.
+    welcome_shown: bool = False
 
     def find(self, address: str) -> DeviceEntry | None:
         return next((d for d in self.devices if d.address.lower() == address.lower()), None)
@@ -117,6 +123,9 @@ class Settings:
             known_devices_only=bool(raw.get("known_devices_only", False)),
             theme=str(raw.get("theme", "system")),
             api_keys=dict(raw.get("api_keys", {})),
+            auto_connect=bool(raw.get("auto_connect", True)),
+            send_all=bool(raw.get("send_all", False)),
+            welcome_shown=bool(raw.get("welcome_shown", False)),
         )
 
     def save(self, path: Path | None = None) -> Path:

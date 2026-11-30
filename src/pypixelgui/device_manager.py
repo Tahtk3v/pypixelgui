@@ -104,6 +104,22 @@ def classify(name: str, manufacturer_data: dict) -> tuple[str, Optional[dict]] |
 
 
 async def _default_scan(timeout: float) -> list[FoundDevice]:
+    """This computer's Bluetooth plus any registered transports (e.g. ESP32 relays)."""
+    from . import transports
+    local, remote = await asyncio.gather(_local_scan(timeout), transports.scan_all(timeout),
+                                         return_exceptions=True)
+    out = []
+    for part in (local, remote):
+        if isinstance(part, Exception):
+            log.warning("scan failed: %s", part)
+        else:
+            out.extend(part)
+    if isinstance(local, Exception) and not out:
+        raise local
+    return sorted(out, key=lambda d: -(d.rssi or -999))
+
+
+async def _local_scan(timeout: float) -> list[FoundDevice]:
     from bleak import BleakScanner
     found = await BleakScanner.discover(timeout=timeout, return_adv=True)
     out = []
@@ -230,6 +246,8 @@ class DeviceManager:
                 raise RuntimeError("panel size unknown – scan once so the app can read it")
             return ILedColorClient(address, panel, password=hint.get("password", ""))
         from pypixelcolor import AsyncClient
+        from . import transports
+        transports.install()  # lets pypixelcolor use relays etc. for prefixed addresses
         return AsyncClient(address)
 
     def device_password(self, address: str, mode: int, old: str = "", new: str = "") -> concurrent.futures.Future:

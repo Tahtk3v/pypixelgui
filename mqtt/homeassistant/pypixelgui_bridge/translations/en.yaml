@@ -1,0 +1,18 @@
+configuration:
+  auto_add_displays:
+    name: Add displays automatically
+    description: Scan at start-up and add every display found (nearby, or through ESP32 relays).
+  displays:
+    name: Displays
+    description: Displays to add by address – only needed if automatic adding is off. Type is ipixel or iledcolor.
+  base_topic:
+    name: MQTT base topic
+    description: Topic prefix for the displays and ESP32 relays (keep "pypixel" unless you run several bridges).
+  allow_clear:
+    name: Allow clear/delete
+    description: Let MQTT/Home Assistant erase stored content on displays.
+  ns_api_key:
+    name: NS API key
+    description: Optional – for train departures with platforms (free key from apiportal.ns.nl, product "Ns-App").
+  log_level:
+    name: Log level

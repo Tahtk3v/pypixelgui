@@ -134,6 +134,13 @@ class MainWindow(QMainWindow):
         self._ui_ready = True
         self._update_controls()
         self._load_plugin_tabs()
+        if settings.auto_connect:
+            for dev in settings.devices:
+                if not dev.hold:  # held ones connect by themselves
+                    manager.connect(dev.address)
+        if not settings.devices and not settings.welcome_shown:
+            from PySide6.QtCore import QTimer
+            QTimer.singleShot(300, self.show_welcome)
 
     def _build_menu(self) -> None:
         from PySide6.QtGui import QAction, QActionGroup
@@ -149,6 +156,67 @@ class MainWindow(QMainWindow):
             group.addAction(act)
             theme_menu.addAction(act)
             self.theme_actions[key] = act
+        self.auto_connect_action = QAction("Connect saved displays at start", self, checkable=True)
+        self.auto_connect_action.setChecked(self.settings.auto_connect)
+        self.auto_connect_action.toggled.connect(self._set_auto_connect)
+        view.addAction(self.auto_connect_action)
+
+        help_menu = self.menuBar().addMenu("&Help")
+        for label, slot in (("Getting started…", self.show_welcome),
+                            ("Open settings folder", self._open_settings_folder),
+                            ("Documentation (online)", lambda: self._open_url(
+                                "https://github.com/Tahtk3v/pypixelgui#readme")),
+                            ("About PyPixel GUI", self._about)):
+            act = QAction(label, self)
+            act.triggered.connect(slot)
+            help_menu.addAction(act)
+
+    def _set_auto_connect(self, on: bool) -> None:
+        self.settings.auto_connect = on
+        self.save_settings()
+
+    @staticmethod
+    def _open_url(url: str) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        QDesktopServices.openUrl(QUrl(url))
+
+    def _open_settings_folder(self) -> None:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from ..config import config_dir
+        config_dir().mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(config_dir())))
+
+    def _about(self) -> None:
+        from .. import __version__
+        QMessageBox.about(self, "About PyPixel GUI",
+                          f"<b>PyPixel GUI</b> {__version__}<br>Control iPixel Color and iLEDColor LED displays."
+                          "<br><br><a href='https://github.com/Tahtk3v/pypixelgui'>github.com/Tahtk3v/pypixelgui</a>")
+
+    def show_welcome(self) -> None:
+        """First-run guide: the three steps to a working display."""
+        box = QMessageBox(self)
+        box.setWindowTitle("Welcome to PyPixel GUI")
+        box.setTextFormat(Qt.RichText)
+        box.setText(
+            "<h3>Getting started</h3>"
+            "<ol>"
+            "<li><b>Close the phone app</b> – the displays accept one Bluetooth connection at a time.</li>"
+            "<li>Click <b>Scan</b>, pick your display and click <b>Connect</b> (or double-click it).</li>"
+            "<li>Click a <b>preset</b>, or type something on the <b>Text</b> tab.</li>"
+            "</ol>"
+            "Tip: on the <b>Security</b> tab, <i>Save selected display</i> makes it connect by itself "
+            "next time; ticking <i>Hold</i> keeps phones from taking it over. "
+            "Several displays? Tick <i>Send to all connected displays</i>, or combine them into one "
+            "bigger display.")
+        scan = box.addButton("Scan now", QMessageBox.AcceptRole)
+        box.addButton("Close", QMessageBox.RejectRole)
+        box.exec()
+        self.settings.welcome_shown = True
+        self.save_settings()
+        if box.clickedButton() is scan:
+            self._scan()
 
     def set_theme(self, theme: str) -> None:
         from PySide6.QtWidgets import QApplication
@@ -197,6 +265,28 @@ class MainWindow(QMainWindow):
             "this app holds it, phones and other apps can't take over.")
         self.hold_check.clicked.connect(self._toggle_hold)
         lay.addWidget(self.hold_check)
+
+        quick = QGroupBox("Quick controls")
+        ql = QVBoxLayout(quick)
+        brow = QHBoxLayout()
+        brow.addWidget(QLabel("☀"))
+        self.quick_brightness = QSlider(Qt.Horizontal, minimum=0, maximum=100, value=60)
+        self.quick_brightness.setToolTip("Brightness – applied when you let go")
+        self.quick_brightness.sliderReleased.connect(
+            lambda: self._run("set_brightness", {"level": self.quick_brightness.value()}))
+        brow.addWidget(self.quick_brightness)
+        ql.addLayout(brow)
+        prow = QHBoxLayout()
+        prow.addWidget(self._send_row("On", lambda: self._run("set_power", {"on": True}), "set_power"))
+        prow.addWidget(self._send_row("Off", lambda: self._run("set_power", {"on": False}), "set_power"))
+        ql.addLayout(prow)
+        self.send_all = QCheckBox("Send to all connected displays")
+        self.send_all.setToolTip("Presets, text, images, brightness and on/off go to every connected display,\n"
+                                 "not just the selected one")
+        self.send_all.setChecked(self.settings.send_all)
+        self.send_all.toggled.connect(self._set_send_all)
+        ql.addWidget(self.send_all)
+        lay.addWidget(quick)
 
         self.info_label = QLabel("No display selected")
         self.info_label.setWordWrap(True)
@@ -292,12 +382,13 @@ class MainWindow(QMainWindow):
                          daemon=True).start()
 
     def _run_preset(self, preset: presets_mod.Preset) -> None:
-        addr = self.current_address()
-        if not addr or not self.manager.is_connected(addr):
+        targets = self.targets()
+        if not targets:
             self.log("Connect to a display first.")
             return
-        self._interrupt_rotation(addr)
-        self.manager.show_preset(addr, preset)
+        for addr in targets:
+            self._interrupt_rotation(addr)
+            self.manager.show_preset(addr, preset)
         if preset.refresh:
             self.log(f"“{preset.name}” keeps itself up to date (checks every {preset.refresh / 60:g} min); "
                      "sending anything else stops that.")
@@ -749,6 +840,7 @@ class MainWindow(QMainWindow):
         self._update_password_controls(addr, connected)
         if hasattr(self, "rotation_tab"):
             self.rotation_tab.update_controls()
+        self._update_status_bar()
         if not addr:
             self.info_label.setText("No display selected")
         elif connected:
@@ -765,6 +857,18 @@ class MainWindow(QMainWindow):
                                         f"Device password: {pw}")
         else:
             self.info_label.setText("Not connected")
+
+    def _update_status_bar(self) -> None:
+        addrs = [self.device_list.item(i).data(ADDR_ROLE) for i in range(self.device_list.count())]
+        n = sum(1 for a in addrs if self.manager.is_connected(a) and not groups_mod.is_group(a))
+        text = f"{n} display{'s' if n != 1 else ''} connected"
+        if self.send_all.isChecked():
+            text += " · sending to all of them"
+        elif self.current_address():
+            item = self.device_list.currentItem()
+            name = item.text().split("\n")[0] if item else self._label_for(self.current_address())
+            text += f" · sending to {name}"
+        self.statusBar().showMessage(text)
 
     # ------------------------------------------------------------- actions
 
@@ -807,13 +911,27 @@ class MainWindow(QMainWindow):
             self.save_settings()
             self._refresh_known_table()
 
-    def _run(self, command: str, params: dict | None = None) -> None:
+    def targets(self) -> list[str]:
+        """Where things are sent: the selected display, or every connected one."""
+        if self.send_all.isChecked():
+            addrs = [self.device_list.item(i).data(ADDR_ROLE) for i in range(self.device_list.count())]
+            return [a for a in addrs if self.manager.is_connected(a) and not groups_mod.is_group(a)]
         addr = self.current_address()
-        if not addr or not self.manager.is_connected(addr):
+        return [addr] if addr and self.manager.is_connected(addr) else []
+
+    def _set_send_all(self, on: bool) -> None:
+        self.settings.send_all = on
+        self.save_settings()
+        self._update_controls()
+
+    def _run(self, command: str, params: dict | None = None) -> None:
+        targets = self.targets()
+        if not targets:
             self.log("Connect to a display first.")
             return
-        self._interrupt_rotation(addr)
-        self.manager.run(addr, command, params or {})
+        for addr in targets:
+            self._interrupt_rotation(addr)
+            self.manager.run(addr, command, dict(params or {}))
 
     def _send_text(self) -> None:
         params = self._text_params()
@@ -842,19 +960,18 @@ class MainWindow(QMainWindow):
         if not path or not Path(path).is_file():
             self.log("Pick an image file first.")
             return
-        addr = self.current_address()
-        if not addr or not self.manager.is_connected(addr):
-            self.log("Connect to a display first.")
+        targets = [a for a in self.targets() if a not in self._uploading]
+        if not targets:
+            self.log("Connect to a display first." if not self.targets()
+                     else "An image is still uploading – wait for it to finish.")
             return
-        if addr in self._uploading:
-            self.log("An image is still uploading to this display – wait for it to finish.")
-            return
-        self._interrupt_rotation(addr)
-        self._uploading.add(addr)
+        for addr in targets:
+            self._interrupt_rotation(addr)
+            self._uploading.add(addr)
+            fut = self.manager.send_image_file(addr, path, self.resize_combo.currentText(),
+                                               self.image_slot.value(), self.image_budget.value())
+            fut.add_done_callback(lambda _f, a=addr: self._events.device.emit("_upload_done", {"address": a}))
         self._update_controls()
-        fut = self.manager.send_image_file(addr, path, self.resize_combo.currentText(),
-                                           self.image_slot.value(), self.image_budget.value())
-        fut.add_done_callback(lambda _f, a=addr: self._events.device.emit("_upload_done", {"address": a}))
 
     def _sync_time(self) -> None:
         now = _dt.datetime.now()
