@@ -179,7 +179,7 @@ def test_provision_refused(monkeypatch):
 
 
 def test_flash_runs_esptool_and_reports_progress(monkeypatch, tmp_path):
-    import esptool
+    esptool = pytest.importorskip("esptool")  # not in the headless bridge install
     calls, progress = [], []
 
     def fake_main(args):
@@ -197,7 +197,7 @@ def test_flash_runs_esptool_and_reports_progress(monkeypatch, tmp_path):
 
 
 def test_flash_error_is_readable(monkeypatch, tmp_path):
-    import esptool
+    esptool = pytest.importorskip("esptool")
 
     def fail(args):
         print("A fatal error occurred: Failed to connect to ESP32-C6: No serial data received.")
@@ -205,6 +205,13 @@ def test_flash_error_is_readable(monkeypatch, tmp_path):
 
     monkeypatch.setattr(esptool, "main", fail)
     with pytest.raises(flasher.FlashError, match="Failed to connect"):
+        flasher.flash("/dev/ttyX", tmp_path / "fw.bin")
+
+
+def test_flash_without_esptool_says_so(monkeypatch, tmp_path):
+    import sys
+    monkeypatch.setitem(sys.modules, "esptool", None)  # like the headless bridge install
+    with pytest.raises(flasher.FlashError, match="needs esptool"):
         flasher.flash("/dev/ttyX", tmp_path / "fw.bin")
 
 
