@@ -275,7 +275,9 @@ void onNotify(NimBLERemoteCharacteristic *ch, uint8_t *data, size_t len, bool) {
   if (client == ackClient && len >= 5 && data[0] == 0x05) ackCode = data[4];
   BleEvent e = {};
   strncpy(e.addr, upper(client->getPeerAddress().toString()).c_str(), sizeof(e.addr) - 1);
-  strncpy(e.uuid, ch->getUUID().toString().c_str(), sizeof(e.uuid) - 1);
+  NimBLEUUID uuid = ch->getUUID();
+  uuid.to128();  // "0000fa03-0000-1000-…" rather than the short "0xfa03"
+  strncpy(e.uuid, uuid.toString().c_str(), sizeof(e.uuid) - 1);
   e.len = min(len, sizeof(e.data));
   memcpy(e.data, data, e.len);
   xQueueSend(events, &e, 0);
