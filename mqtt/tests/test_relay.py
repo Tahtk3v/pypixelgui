@@ -67,6 +67,8 @@ class FakeRelay:
         self.connected: set[str] = set()
         self.subscribed: set[tuple[str, str]] = set()
         self.commands = []
+        #: Report UUIDs like NimBLE does for standard ones ("0xfa03"), as firmware 0.2.0 did.
+        self.short_uuids = False
 
     def online(self):
         self.hub.handle(f"pypixel/relay/{self.id}/status", b"online")
@@ -99,6 +101,8 @@ class FakeRelay:
         elif op == "write":
             for uuid, data in self.peripherals[addr].write(cmd["uuid"], base64.b64decode(cmd["data"])):
                 if (addr, uuid) in self.subscribed:
+                    if self.short_uuids and uuid.endswith("-0000-1000-8000-00805f9b34fb"):
+                        uuid = "0x" + uuid[4:8]
                     self._evt({"op": "notification", "addr": addr, "uuid": uuid,
                                "data": base64.b64encode(data).decode()})
             if not cmd.get("response"):
@@ -145,8 +149,10 @@ def test_iledcolor_through_relay(setup):
     assert pkg and pkg[24 + 11] == ilp.TYPE_BITMAP   # a whole bitmap program arrived over the relay
 
 
-def test_ipixel_through_relay(setup):
+@pytest.mark.parametrize("short_uuids", [False, True])
+def test_ipixel_through_relay(setup, short_uuids):
     manager, hub, relay, _, pix = setup
+    relay.short_uuids = short_uuids
     addr = make_address("hallway", "AA:BB:CC:00:00:02")
     manager.remember(addr, "ipixel")
     manager.connect(addr).result(20)
@@ -171,3 +177,11 @@ def test_offline_relay_and_lost_link(setup):
     hub.handle("pypixel/relay/hallway/status", b"offline")   # relay lost power
     time.sleep(0.1)
     assert not manager.is_connected(addr)
+
+
+def test_full_uuid():
+    from pypixelgui_mqtt.relay import full_uuid
+    assert full_uuid("0xFA03") == "0000fa03-0000-1000-8000-00805f9b34fb"
+    assert full_uuid("fa02") == "0000fa02-0000-1000-8000-00805f9b34fb"
+    assert full_uuid("0000FA03-0000-1000-8000-00805F9B34FB") == "0000fa03-0000-1000-8000-00805f9b34fb"
+    assert full_uuid("6e400001-b5a3-f393-e0a9-e50e24dcca9e") == "6e400001-b5a3-f393-e0a9-e50e24dcca9e"

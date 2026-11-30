@@ -122,16 +122,32 @@ def _last_error(text: str) -> str:
 
 
 def _open(port: str):
+    """Open the board's serial port without resetting it.
+
+    On boards with a USB-serial chip, DTR and RTS drive the ESP32's reset and boot pins
+    through two transistors: the board resets when RTS is on and DTR off. The system
+    turns both on when the port opens (harmless); changing them one after the other –
+    as pyserial does when told to switch them off – briefly makes exactly that
+    combination. So they're left as they are.
+    """
     import serial
     s = serial.Serial()
     s.port = port
     s.baudrate = 115200
     s.timeout = 0.2
-    # DTR/RTS drive the reset and boot pins on USB-serial boards: keep them released.
-    s.dtr = False
-    s.rts = False
     s.open()
     return s
+
+
+def _lines(s, buf: bytearray) -> list[str]:
+    """Complete lines received so far (the rest stays in ``buf``)."""
+    buf += s.read(512)
+    out = []
+    while b"\n" in buf:
+        raw, _, rest = bytes(buf).partition(b"\n")
+        buf[:] = rest
+        out.append(raw.decode("utf-8", "replace").strip())
+    return out
 
 
 def _command(port: str, line: str, timeout: float, progress: Progress | None = None) -> dict:
@@ -139,16 +155,13 @@ def _command(port: str, line: str, timeout: float, progress: Progress | None = N
     deadline = time.monotonic() + timeout
     with _open(port) as s:
         next_send = 0.0
-        buf = b""
+        buf = bytearray()
         while time.monotonic() < deadline:
             if time.monotonic() >= next_send:
                 s.write((line + "\n").encode())
                 s.flush()
                 next_send = time.monotonic() + 2.0
-            buf += s.read(512)
-            while b"\n" in buf:
-                raw, buf = buf.split(b"\n", 1)
-                text = raw.decode("utf-8", "replace").strip()
+            for text in _lines(s, buf):
                 if text.startswith("PYPIXEL "):
                     return json.loads(text[8:])
                 if text and progress:
@@ -172,22 +185,64 @@ def provision(port: str, settings: dict, timeout: float = 20, progress: Progress
     return reply
 
 
-def wait_online(port: str, timeout: float = 45, progress: Progress | None = None) -> dict:
-    """After provisioning: wait until the board reports Wi-Fi and MQTT connected."""
+#: PubSubClient's connection states, as the board logs them ("MQTT connect … failed (-2)").
+MQTT_STATES = {
+    -4: "the broker didn't answer in time",
+    -3: "the connection dropped",
+    -2: "couldn't open a connection – wrong address or port, the name can't be looked up from the "
+        "board's network, or a firewall is in the way",
+    1: "the broker doesn't speak this MQTT version",
+    2: "the broker refused the client ID",
+    3: "the broker is unavailable",
+    4: "wrong MQTT username or password",
+    5: "this MQTT user isn't allowed to connect",
+}
+
+
+def wait_online(port: str, timeout: float = 60, progress: Progress | None = None) -> dict:
+    """After provisioning: wait until the board reports Wi-Fi and MQTT connected.
+
+    Uses one serial session for the whole wait and passes on what the board logs, so
+    a failure comes with the board's own reason."""
     deadline = time.monotonic() + timeout
     info: dict = {}
-    time.sleep(3)  # it restarts
-    while time.monotonic() < deadline:
-        with contextlib.suppress(FlashError, OSError):
-            info = board_info(port, timeout=8)
-            if info.get("mqtt"):
-                return info
-            if progress:
-                progress(-1, "Waiting for Wi-Fi…" if not info.get("wifi") else "Waiting for the MQTT broker…")
-        time.sleep(2)
+    failure = ""
+    time.sleep(2)  # it restarts after taking the settings
+    try:
+        s = _open(port)
+    except OSError as e:
+        raise FlashError(f"Couldn't open {port} again: {e}") from e
+    with s:
+        buf = bytearray()
+        next_send = 0.0
+        while time.monotonic() < deadline:
+            if time.monotonic() >= next_send:
+                s.write(b"INFO\n")
+                s.flush()
+                next_send = time.monotonic() + 3.0
+            for text in _lines(s, buf):
+                if text.startswith("PYPIXEL "):
+                    with contextlib.suppress(ValueError):
+                        info = json.loads(text[8:])
+                    if info.get("mqtt"):
+                        return info
+                    if progress:
+                        progress(-1, "Waiting for Wi-Fi…" if not info.get("wifi")
+                                 else "On Wi-Fi, connecting to the MQTT broker…")
+                elif text:
+                    if "MQTT connect" in text:
+                        failure = text
+                    if progress:
+                        progress(-1, text[:120])
     if not info:
         raise FlashError("The board didn't come back after restarting.")
     if not info.get("wifi"):
         raise FlashError("The board couldn't join the Wi-Fi network – check the name and password "
                          "(ESP32s only use 2.4 GHz Wi-Fi).")
-    raise FlashError(f"The board is on Wi-Fi but can't reach the MQTT broker {info.get('host')!r}.")
+    reason = ""
+    if failure:
+        import re
+        m = re.search(r"\((-?\d+)\)", failure)
+        if m:
+            reason = ": " + MQTT_STATES.get(int(m.group(1)), f"error {m.group(1)}")
+    raise FlashError(f"The board is on Wi-Fi but can't reach the MQTT broker {info.get('host')!r}{reason}.")

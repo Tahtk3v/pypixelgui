@@ -41,6 +41,21 @@ def split_address(address: str) -> tuple[str, str]:
     return relay_id, mac
 
 
+BASE_UUID_TAIL = "-0000-1000-8000-00805f9b34fb"
+
+
+def full_uuid(uuid: Any) -> str:
+    """The 128-bit form of a UUID. Boards may report standard Bluetooth UUIDs in short
+    form ("0xfa03"); the app always uses the full form ("0000fa03-0000-1000-8000-…")."""
+    text = str(uuid).strip().lower()
+    short = text[2:] if text.startswith("0x") else text
+    if len(short) == 4 and all(c in "0123456789abcdef" for c in short):
+        return f"0000{short}{BASE_UUID_TAIL}"
+    if len(short) == 8 and all(c in "0123456789abcdef" for c in short):
+        return f"{short}{BASE_UUID_TAIL}"
+    return text
+
+
 class RelayError(RuntimeError):
     pass
 
@@ -235,19 +250,19 @@ class RelayClient:
             self.hub.send(self.relay_id, "write", **fields)
 
     async def start_notify(self, char_specifier: Any, callback: Callable, **_ignored) -> None:
-        uuid = str(char_specifier).lower()
+        uuid = full_uuid(char_specifier)
         self._handlers[uuid] = callback
         await self.hub.request(self.relay_id, "subscribe", addr=self.mac, uuid=uuid, on=True)
 
     async def stop_notify(self, char_specifier: Any) -> None:
-        uuid = str(char_specifier).lower()
+        uuid = full_uuid(char_specifier)
         self._handlers.pop(uuid, None)
         await self.hub.request(self.relay_id, "subscribe", addr=self.mac, uuid=uuid, on=False)
 
     # --- from the hub (paho thread) -----------------------------------------------------
 
     def _notification(self, uuid: str, data: bytes) -> None:
-        handler = self._handlers.get(uuid.lower())
+        handler = self._handlers.get(full_uuid(uuid))
         if handler is not None and self._loop is not None:
             self._loop.call_soon_threadsafe(handler, None, bytearray(data))
 

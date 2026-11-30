@@ -249,3 +249,41 @@ def test_board_dialogs(monkeypatch, tmp_path):
         assert board_dialogs.plans(s)[B]["targets"]["wide"]["width"] == 64  # nothing connected: the 64x16 default
     finally:
         win.close()
+
+
+def test_opening_the_port_does_not_reset_the_board(monkeypatch):
+    """USB-serial boards reset when RTS is on and DTR off; toggling the lines one by one
+    on open caused exactly that, so every status check restarted the board."""
+    serial = pytest.importorskip("serial")  # not in the headless bridge install
+
+    class Port:
+        def __init__(self):
+            self.changes = []
+
+        def __setattr__(self, name, value):
+            if name in ("dtr", "rts"):
+                self.changes.append((name, value))
+            object.__setattr__(self, name, value)
+
+        def open(self):
+            pass
+
+    monkeypatch.setattr(serial, "Serial", Port)
+    port = flasher._open("/dev/ttyUSB0")
+    assert port.changes == []
+
+
+def test_wait_online_explains_mqtt_failures(monkeypatch):
+    class Board(FakeSerial):
+        def write(self, data):
+            self.sent.append(data.decode())
+            self.out += (b"MQTT connect to mqtt.example failed (-2), retrying\r\n"
+                         b'PYPIXEL {"wifi": true, "mqtt": false, "host": "mqtt.example"}\r\n')
+
+    board = Board({})
+    monkeypatch.setattr(flasher, "_open", lambda port: board)
+    monkeypatch.setattr(flasher.time, "sleep", lambda s: None)
+    progress = []
+    with pytest.raises(flasher.FlashError, match="couldn't open a connection"):
+        flasher.wait_online("/dev/ttyUSB0", timeout=0.5, progress=lambda p, m: progress.append(m))
+    assert any("MQTT connect" in m for m in progress)
