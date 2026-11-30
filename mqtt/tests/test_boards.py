@@ -254,7 +254,7 @@ def test_board_dialogs(monkeypatch, tmp_path):
 def test_opening_the_port_does_not_reset_the_board(monkeypatch):
     """USB-serial boards reset when RTS is on and DTR off; toggling the lines one by one
     on open caused exactly that, so every status check restarted the board."""
-    import serial
+    serial = pytest.importorskip("serial")  # not in the headless bridge install
 
     class Port:
         def __init__(self):
