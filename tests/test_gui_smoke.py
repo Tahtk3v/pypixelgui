@@ -159,3 +159,23 @@ def test_mqtt_values_box(monkeypatch, tmp_path, qapp_env):
     finally:
         win.close()
         mqtt_values.reset()
+
+
+def test_closed_window_never_pops_up_the_welcome(monkeypatch, tmp_path, qapp_env):
+    """The first-run guide is modal; a closed window showing it would block forever."""
+    import time
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from pypixelgui.config import Settings
+    from pypixelgui.device_manager import DeviceManager
+    from pypixelgui.gui.main_window import MainWindow
+    from fakes import FakeClient
+
+    monkeypatch.setattr(Settings, "save", lambda self, path=None: tmp_path / "c.json")
+    shown = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: shown.append(self) or 0)
+    app = QApplication.instance() or QApplication([])
+    win = MainWindow(DeviceManager(client_factory=FakeClient), Settings())
+    win.close()
+    time.sleep(0.4)
+    app.processEvents()
+    assert shown == []
